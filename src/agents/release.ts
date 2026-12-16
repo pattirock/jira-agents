@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import * as z from "zod";
 import { config } from "../config.js";
-import { llm } from "../llm.js";
+import { runStructured } from "../llm.js";
 import type { S, U } from "../state.js";
 import { runArgs } from "../tools/exec.js";
 import { addComment } from "../tools/jira.js";
@@ -21,16 +21,16 @@ const ReleaseSchema = z.object({
 /** Node: version bump + changelog. The LLM decides; the code applies it deterministically. */
 export async function release(s: S): Promise<U> {
   const diff = await diffVsBase(s.repoPath, s.baseBranch, 30_000);
-  const notes = await llm("fast")
-    .withStructuredOutput(ReleaseSchema)
-    .invoke([
-      {
-        role: "system",
-        content:
-          "You write release notes in Keep a Changelog style for end users of the package/app. One short line per entry, in English, mention the ticket key at the end of each entry.",
-      },
-      { role: "user", content: `${ticketContext(s)}\n\n## Implementation\n${s.implementationSummary}\n\n## Diff\n${diff}` },
-    ]);
+  const notes = await runStructured({
+    model: "fast",
+    access: "none",
+    repo: s.repoPath,
+    schema: ReleaseSchema,
+    fake: { bump: "patch", reason: "(fake) no model", added: [], changed: [`(fake) ${s.ticket!.summary} ${s.ticketKey}`], fixed: [], security: [] },
+    systemPrompt:
+      "You write release notes in Keep a Changelog style for end users of the package/app. One short line per entry, in English, mention the ticket key at the end of each entry.",
+    task: `${ticketContext(s)}\n\n## Implementation\n${s.implementationSummary}\n\n## Diff\n${diff}`,
+  });
 
   const lines = (title: string, xs: string[]) => (xs.length ? `### ${title}\n${xs.map((x) => `- ${x}`).join("\n")}\n` : "");
   const body = [lines("Added", notes.added), lines("Changed", notes.changed), lines("Fixed", notes.fixed), lines("Security", notes.security)]

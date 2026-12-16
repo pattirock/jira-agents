@@ -1,12 +1,10 @@
-import { createAgent } from "langchain";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { config } from "../config.js";
-import { llm } from "../llm.js";
+import { runStructured } from "../llm.js";
 import { FindingSchema, type Finding, type FindingItem, type S, type U } from "../state.js";
 import { run, truncate } from "../tools/exec.js";
 import { changedFiles, diffVsBase } from "../tools/git.js";
-import { readTools } from "../tools/repo.js";
 import { log, ticketContext } from "./common.js";
 
 /**
@@ -18,34 +16,28 @@ function analyzer(key: string, systemPrompt: string, evidence?: (s: S) => Promis
 }
 
 async function analyze(key: string, systemPrompt: string, s: S, evidence?: (s: S) => Promise<string>): Promise<Finding> {
-  {
-    const [diff, extra] = await Promise.all([diffVsBase(s.repoPath, s.baseBranch), evidence ? evidence(s) : ""]);
-    const agent = createAgent({
-      model: llm("fast"),
-      tools: readTools(s.repoPath),
-      responseFormat: FindingSchema,
-      systemPrompt: `${systemPrompt}
+  const [diff, extra] = await Promise.all([diffVsBase(s.repoPath, s.baseBranch), evidence ? evidence(s) : ""]);
+  const finding = await runStructured({
+    model: "fast",
+    access: "read",
+    repo: s.repoPath,
+    schema: FindingSchema,
+    recursionLimit: 50,
+    fake: { summary: `(fake) ${key}: no findings`, items: [] },
+    systemPrompt: `${systemPrompt}
 
 Only report issues in or caused by THIS change (the diff). Be specific: file, line, why, how to fix.
 Mark "blocking" only for things a strict reviewer would not let merge. No nitpicks as blocking.
 If everything is fine, return an empty items list.`,
-    });
-    const res = await agent.invoke(
-      {
-        messages: [
-          {
-            role: "user",
-            content: `${ticketContext(s)}\n\n## Diff vs ${s.baseBranch}\n\`\`\`diff\n${diff}\n\`\`\`${extra ? `\n\n## Tool evidence\n${extra}` : ""}`,
-          },
-        ],
-      },
-      { recursionLimit: 50 },
-    );
-    const finding = res.structuredResponse;
-    log(key, `${finding.items.length} finding(s), ${finding.items.filter((i) => i.blocking).length} blocking`);
-    return finding;
-  }
+    task: `${ticketContext(s)}\n\n## Diff vs ${s.baseBranch}\n\`\`\`diff\n${diff}\n\`\`\`${extra ? `\n\n## Tool evidence\n${extra}` : ""}`,
+  });
+  log(key, `${finding.items.length} finding(s), ${finding.items.filter((i) => i.blocking).length} blocking`);
+  return finding;
 }
+
+/** Evidence commands (knip, audit, coverage) are skipped in fake mode: they can take minutes and nobody reads them. */
+const evidenceCmd = (cmd: string, repo: string) =>
+  config.llm.provider === "fake" ? Promise.resolve({ code: 0, stdout: "", stderr: "(skipped: LLM_PROVIDER=fake)" }) : run(cmd, repo);
 
 export const codeReview = analyzer(
   "codeReview",
@@ -61,7 +53,7 @@ unreachable branches and leftovers (console.log, commented code, TODOs added by 
 Use the tool evidence (knip or similar) but verify each item with grep before reporting it.
 Dead code that existed before this change is "info" and never blocking.`,
   async (s) => {
-    const r = await run(config.cmd.deadCode, s.repoPath);
+    const r = await evidenceCmd(config.cmd.deadCode, s.repoPath);
     return `\`${config.cmd.deadCode}\` (exit ${r.code}):\n${truncate(r.stdout || r.stderr, 15_000)}`;
   },
 );
@@ -80,7 +72,7 @@ export const security = analyzer(
 data in logs/localStorage/URLs, missing authz checks, unsafe redirects, insecure deps added by the change,
 prototype pollution, unsafe eval/new Function, permissive CORS/CSP. Any high/critical is blocking.`,
   async (s) => {
-    const r = await run(config.cmd.audit, s.repoPath);
+    const r = await evidenceCmd(config.cmd.audit, s.repoPath);
     let summary = r.stdout;
     try {
       const j = JSON.parse(r.stdout);
@@ -94,7 +86,7 @@ prototype pollution, unsafe eval/new Function, permissive CORS/CSP. Any high/cri
 
 /** Coverage: runs the coverage command, computes per-changed-file metrics, then asks the LLM to interpret. */
 export const coverage = async (s: S): Promise<U> => {
-  const r = await run(config.cmd.coverage, s.repoPath);
+  const r = await evidenceCmd(config.cmd.coverage, s.repoPath);
   const files = await changedFiles(s.repoPath, s.baseBranch);
   let table = "";
   const under: FindingItem[] = [];

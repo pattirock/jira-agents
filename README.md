@@ -53,7 +53,8 @@ cp .env.example .env   # or envs/<project>.env, one per target project
 
 | Group | Variables |
 |---|---|
-| Credentials (required) | `ANTHROPIC_API_KEY`, `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` (optional: `LANGSMITH_API_KEY`) |
+| LLM backend | `LLM_PROVIDER` (`anthropic` · `claude-code` · `fake`), `SMART_MODEL`, `FAST_MODEL`, `CLAUDE_CODE_BIN`, `CLAUDE_CODE_TIMEOUT_MIN` |
+| Credentials (required) | `ANTHROPIC_API_KEY` (only for `anthropic`), `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` (optional: `LANGSMITH_API_KEY`) |
 | Target repo (required) | `REPO_PATH` (the `--repo` flag overrides it) |
 | Branches | `BASE_BRANCH` (required), `BRANCH_PREFIX`, `BRANCH_TEMPLATE` (`{prefix}{key}-{slug}`; also `{type}`), `GIT_REMOTE`, `GIT_PULL`, `GIT_PUSH` |
 | Project commands | `TEST_CMD`, `COVERAGE_CMD`, `COVERAGE_SUMMARY`, `DEAD_CODE_CMD`, `AUDIT_CMD`, `ALLOWED_COMMANDS` |
@@ -71,6 +72,18 @@ npm start -- LK-123 --repo ../my-app             # override REPO_PATH
 
 If the ticket is unclear the CLI shows the questions and waits for your answers, then continues. The state is checkpointed per ticket (`thread_id = ticket key`).
 
+### LLM providers
+
+All LLM calls go through `runAgent` / `runStructured` in `src/llm.ts`; `LLM_PROVIDER` picks the backend:
+
+| `LLM_PROVIDER` | Cost | How it works |
+|---|---|---|
+| `anthropic` (default) | API tokens | LangChain agents with the sandboxed repo tools of `src/tools/repo.ts` |
+| `claude-code` | Your Claude Code login (e.g. Pro/Max subscription limits), no API billing | Runs `claude -p` in the target repo. Read-only nodes get `Read,Grep,Glob`; writer nodes also `Edit,Write` and `Bash` limited to `ALLOWED_COMMANDS`; anything else is denied (`--permission-mode dontAsk`). Structured nodes use `--json-schema`. API keys are removed from its environment so it never falls back to API billing |
+| `fake` | Free | Canned answers, no model. Refinement asks one question first so the clarification pause is exercised. Evidence commands (knip, audit, coverage) and Jira comments are skipped. Git, version bump and commit still run: point `REPO_PATH` at a throwaway repo |
+
+For `claude-code`, install the CLI and log in once by running `claude`. Check the terms of your plan: a subscription is for your own use.
+
 ### LangGraph Studio
 
 ```bash
@@ -84,4 +97,4 @@ npx @langchain/langgraph-cli dev
 - **Persistent checkpoints:** swap `MemorySaver` in `src/cli.ts` for `@langchain/langgraph-checkpoint-sqlite` or Postgres so paused tickets survive restarts (e.g. answers arriving hours later from Jira).
 - **Open a PR:** add a node after `commit` using the GitHub/Bitbucket API, with the report as PR body.
 - **Approval before commit:** add another `interrupt()` node between `gate` and `release`.
-- **Model per agent:** `llm("smart" | "fast")` in `src/llm.ts`; configure via `SMART_MODEL` / `FAST_MODEL`.
+- **Model per agent:** each node asks for `"smart"` or `"fast"`; configure via `SMART_MODEL` / `FAST_MODEL`.

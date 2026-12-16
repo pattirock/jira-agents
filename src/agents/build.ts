@@ -1,8 +1,8 @@
 import { config } from "../config.js";
 import type { S, U } from "../state.js";
 import { assertCleanTree, createBranch as gitCreateBranch } from "../tools/git.js";
-import { writeTools } from "../tools/repo.js";
-import { COMMON_RULES, log, runToolAgent, ticketContext } from "./common.js";
+import { runAgent } from "../llm.js";
+import { COMMON_RULES, log, ticketContext } from "./common.js";
 
 const slug = (t: string) =>
   t
@@ -51,10 +51,12 @@ Fix every blocking finding. Then run typecheck/lint/tests and make sure they pas
 
 Implement this ticket. Run typecheck, lint and existing tests (\`${config.cmd.test}\`) before finishing and fix what you break.`;
 
-  const summary = await runToolAgent({
+  const summary = await runAgent({
     model: "smart",
-    tools: writeTools(s.repoPath),
+    access: "write",
+    repo: s.repoPath,
     recursionLimit: 150,
+    fake: fixing ? `(fake) fixed ${s.blocking.length} finding(s)` : `(fake) implemented ${s.ticketKey}, no files changed`,
     systemPrompt: `You are a senior software engineer implementing a Jira ticket in an existing codebase.
 ${COMMON_RULES}
 - Explore first (list_files, grep, read_file), then implement.
@@ -70,10 +72,12 @@ When done, answer with a concise summary: what changed, files touched, decisions
 
 /** Node 6: tests agent — writes tests for the change and makes them pass. */
 export async function writeTests(s: S): Promise<U> {
-  const summary = await runToolAgent({
+  const summary = await runAgent({
     model: "fast",
-    tools: writeTools(s.repoPath),
+    access: "write",
+    repo: s.repoPath,
     recursionLimit: 120,
+    fake: "(fake) no tests written",
     systemPrompt: `You are a test engineer. Add or update automated tests for the change described below.
 ${COMMON_RULES}
 - Detect the test stack (Vitest/Jest/Testing Library/Cypress/Playwright…) and mirror existing test files (location, naming, helpers, mocks).
@@ -89,10 +93,12 @@ Answer with: tests added/updated, what they cover, final test result.`,
 
 /** Node 7: docs agent. */
 export async function writeDocs(s: S): Promise<U> {
-  const summary = await runToolAgent({
+  const summary = await runAgent({
     model: "fast",
-    tools: writeTools(s.repoPath),
+    access: "write",
+    repo: s.repoPath,
     recursionLimit: 60,
+    fake: "(fake) no docs touched",
     systemPrompt: `You are a technical writer embedded in the dev team. Update documentation for the change.
 ${COMMON_RULES}
 - Update what already exists: README sections, docs/ folder, ADRs, JSDoc/TSDoc on new public functions/components/hooks.

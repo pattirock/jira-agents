@@ -1,6 +1,3 @@
-import { createAgent } from "langchain";
-import type { StructuredToolInterface } from "@langchain/core/tools";
-import { llm } from "../llm.js";
 import type { S } from "../state.js";
 
 export const log = (node: string, msg: string) => console.log(`\x1b[36m[${node}]\x1b[0m ${msg}`);
@@ -19,23 +16,6 @@ ${t.description || "(empty)"}
 
 ## Acceptance criteria
 ${t.acceptanceCriteria || "(none in a dedicated field — check the description)"}${clar}${plan}`;
-}
-
-/** Tool-using agent that returns its final text answer. */
-export async function runToolAgent(opts: {
-  model: "smart" | "fast";
-  tools: StructuredToolInterface[];
-  systemPrompt: string;
-  task: string;
-  recursionLimit?: number;
-}): Promise<string> {
-  const agent = createAgent({ model: llm(opts.model), tools: opts.tools, systemPrompt: opts.systemPrompt });
-  const res = await agent.invoke(
-    { messages: [{ role: "user", content: opts.task }] },
-    { recursionLimit: opts.recursionLimit ?? 80 },
-  );
-  const last = res.messages.at(-1);
-  return typeof last?.content === "string" ? last.content : JSON.stringify(last?.content ?? "");
 }
 
 export const COMMON_RULES = `Rules:

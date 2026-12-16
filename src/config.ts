@@ -20,7 +20,16 @@ const list = (k: string, d = "") =>
     .map((s) => s.trim())
     .filter(Boolean);
 
+const PROVIDERS = ["anthropic", "claude-code", "fake"] as const;
+export type LlmProvider = (typeof PROVIDERS)[number];
+
 export const config = {
+  llm: {
+    /** anthropic (API, per-token) · claude-code (headless CLI, its own login/subscription) · fake (no model). */
+    provider: env("LLM_PROVIDER", "anthropic") as LlmProvider,
+    claudeBin: env("CLAUDE_CODE_BIN", "claude"),
+    claudeTimeoutMin: Number(env("CLAUDE_CODE_TIMEOUT_MIN", "30")),
+  },
   anthropic: {
     apiKey: env("ANTHROPIC_API_KEY"),
   },
@@ -35,7 +44,8 @@ export const config = {
     email: env("JIRA_EMAIL"),
     token: env("JIRA_API_TOKEN"),
     acField: env("JIRA_AC_FIELD"),
-    postComments: bool("JIRA_POST_COMMENTS"),
+    // Never post canned answers to real tickets.
+    postComments: bool("JIRA_POST_COMMENTS") && env("LLM_PROVIDER") !== "fake",
   },
 
   git: {
@@ -74,8 +84,10 @@ export const config = {
 
 /** Fail fast, before any LLM/Jira/git call, if a required variable is missing from the env file. */
 export function assertConfig(repoPath = config.repoPath) {
+  if (!PROVIDERS.includes(config.llm.provider))
+    throw new Error(`LLM_PROVIDER="${config.llm.provider}" in ${envFile} is not valid. Use one of: ${PROVIDERS.join(", ")}`);
   const required: Record<string, string> = {
-    ANTHROPIC_API_KEY: config.anthropic.apiKey,
+    ...(config.llm.provider === "anthropic" ? { ANTHROPIC_API_KEY: config.anthropic.apiKey } : {}),
     JIRA_BASE_URL: config.jira.baseUrl,
     JIRA_EMAIL: config.jira.email,
     JIRA_API_TOKEN: config.jira.token,

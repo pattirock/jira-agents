@@ -35,6 +35,14 @@ async function main() {
   const graph = builder.compile({ checkpointer: new MemorySaver() });
   const cfg = { configurable: { thread_id: ticketKey }, recursionLimit: 100 };
   const rl = createInterface({ input: process.stdin, output: process.stdout });
+  // Buffered line reader: also works when answers are piped in (stdin may end before the question is asked).
+  const lines = rl[Symbol.asyncIterator]();
+  const ask = async (prompt: string) => {
+    process.stdout.write(prompt);
+    const next = await lines.next();
+    if (next.done) throw new Error("stdin closed before the clarification questions were answered");
+    return next.value;
+  };
 
   let input: any = { ticketKey, repoPath };
   while (true) {
@@ -51,7 +59,7 @@ async function main() {
     console.log("");
     const answers: string[] = [];
     for (const [i, q] of payload.questions.entries()) {
-      answers.push(`Q: ${q}\nA: ${await rl.question(`${i + 1}. ${q}\n> `)}`);
+      answers.push(`Q: ${q}\nA: ${await ask(`${i + 1}. ${q}\n> `)}`);
     }
     input = new Command({ resume: answers.join("\n") });
   }

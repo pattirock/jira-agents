@@ -1,11 +1,9 @@
 import { interrupt } from "@langchain/langgraph";
-import { llm } from "../llm.js";
 import path from "node:path";
+import { runStructured } from "../llm.js";
 import { assertConfig, config } from "../config.js";
 import { RefinementSchema, type S, type U } from "../state.js";
 import { addComment, getTicket } from "../tools/jira.js";
-import { readTools } from "../tools/repo.js";
-import { createAgent } from "langchain";
 import { log, ticketContext } from "./common.js";
 
 /** Node 1: read the Jira ticket. */
@@ -20,10 +18,17 @@ export async function fetchTicket(s: S): Promise<U> {
 
 /** Node 2: refinement agent — is the ticket implementable? It can peek at the repo to ground its questions. */
 export async function refine(s: S): Promise<U> {
-  const agent = createAgent({
-    model: llm("fast"),
-    tools: readTools(s.repoPath),
-    responseFormat: RefinementSchema,
+  const refinement = await runStructured({
+    model: "fast",
+    access: "read",
+    repo: s.repoPath,
+    schema: RefinementSchema,
+    recursionLimit: 40,
+    // Fake mode asks one question first, so the clarification interrupt gets exercised too.
+    fake: s.clarifications.length
+      ? { ready: true, issues: [], questions: [], plan: "(fake) plan: no real changes" }
+      : { ready: false, issues: ["(fake) acceptance criteria need confirming"], questions: ["(fake) Is the scope correct?"], plan: "" },
+    task: ticketContext(s),
     systemPrompt: `You are a senior engineer doing ticket refinement before development.
 Decide whether the ticket is clear enough to implement WITHOUT guessing. Check:
 - The goal and the expected behaviour are explicit.
@@ -34,11 +39,6 @@ You may explore the repository with the tools to check that referenced component
 Do NOT ask about things you can find in the code. Ask few, concrete, answerable questions.
 If ready, write a short implementation plan (areas/files to touch, approach, test strategy).`,
   });
-  const res = await agent.invoke(
-    { messages: [{ role: "user", content: ticketContext(s) }] },
-    { recursionLimit: 40 },
-  );
-  const refinement = res.structuredResponse;
   log("refine", refinement.ready ? "ticket is ready" : `${refinement.questions.length} question(s)`);
 
   if (!refinement.ready && config.jira.postComments) {
